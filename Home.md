@@ -997,6 +997,86 @@ class EnglishSentenceSegmenter extends AbstractSentenceSegmenter
         return $sentences;
     }
 }
+
+abstract class AbstractSentenceSegmenter
+{
+
+    protected $_preserveSpaces;
+
+    protected $fullStop = '/[.?!]+/u';
+    protected $quoteKeys = array("\"", "'", "“", "‘", "(", "[", "{");
+    protected $quotePairs
+        = array(
+            "\"" => "\"", "'" => "'",
+            "“"  => "”", "‘" => "’",
+            "("  => ")", "[" => "]", "{" => "}"
+        );
+
+    /**
+     * Constructor
+     */
+    public function __construct($preserveSpaces=false)
+    {
+        $this->_preserveSpaces=$preserveSpaces;
+    }
+
+    /**
+     * Add HTML tag as quotation marks
+     * 
+     * @param string $tagName     Name of HTML tag
+     * @param string $cookedText  The text to search
+     * @param array  &$quoteKeys  The reference of quoteKeys array
+     * @param array  &$quotePairs The reference of quotePairs array
+     * 
+     * @return void
+     */
+    protected function addHtmlTagAsQuote(
+        $tagName, $cookedText, array &$quoteKeys, array &$quotePairs
+    ) {
+        $matches = array();
+        $isFound
+            = preg_match_all(
+                "|(<". $tagName ."[^>]*>)[^<]*</". $tagName .">|ius",
+                $cookedText,
+                $matches
+            );
+        if (false !== $isFound && $isFound > 0) {
+            foreach ($matches[1] as $match) {
+                if (!in_array($match, $quoteKeys)) {
+                    $quoteKeys[] = $match;
+                    $quotePairs[$match] = '</'. $tagName .'>';
+                }
+            }
+        }
+    }
+
+    /**
+     * Pre-process
+     *
+     * @param string $rawHtml Raw HTML
+     *
+     * @return string
+     */
+    abstract public function preprocess($rawHtml);
+
+    /**
+     * Post-process
+     *
+     * @param string $cookedText Cooked text
+     *
+     * @return string
+     */
+    abstract public function postprocess($cookedText);
+
+    /**
+     * Get sentences
+     *
+     * @param string $rawHtml Raw HTML
+     *
+     * @return array
+     */
+    abstract public function getSentences($rawHtml);
+}
 ```
 </details>
 
