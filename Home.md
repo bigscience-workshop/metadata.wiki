@@ -732,4 +732,271 @@ HTML_FOOTER;
 ```
 </details>
 
+<details><summary>English HTML sentence segmenter</summary>
+```php
+class EnglishSentenceSegmenter extends AbstractSentenceSegmenter
+{
+    private $_replacements;
+
+    protected $titles
+        = array(
+            "Mr.", "Ms.", "Mrs.", "Dr.", "Prof.",
+            "M.", "Ph.D.", "D.Phil.", "M.D.", "D.O.",
+            "Capt.", "Cpl.", "Sgt.", "Maj.", "Gen.", "Messrs."
+        );
+    protected $ellipsis = array("...", ". . .");
+
+    /**
+     * Constructor
+     */
+    public function __construct($preserveSpaces=false)
+    {
+        parent::__construct($preserveSpaces);
+        mb_internal_encoding("UTF-8");
+    }
+
+    /**
+     * Pre-process
+     *
+     * @param string $rawHtml Raw HTML
+     *
+     * @return string
+     */
+    public function preprocess($rawHtml)
+    {
+        $cookedText=$rawHtml;
+
+        if(!$this->_preserveSpaces) {
+            $cookedText = preg_replace("/[\r\n\s]+/u", " ", $cookedText);
+            $cookedText = trim($cookedText);
+        } else {
+            //Preserve white spaces at the beginning of the sentence
+            $cookedText = rtrim($cookedText);
+        }
+
+
+
+        unset($this->_replacements);
+        $this->_replacements = array();
+        
+        $this->addHtmlTagAsQuote(
+            "span", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "font", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "a", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "li", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "h1", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "h2", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "h3", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "h4", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "h5", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "h6", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+        $this->addHtmlTagAsQuote(
+            "p", $cookedText, $this->quoteKeys, $this->quotePairs
+        );
+
+        $begin2OpenQuoteAndEndMap = array();
+        for ($i = 0; $i < count($this->quoteKeys); $i++) {
+            $openQuote = $this->quoteKeys[$i];
+            $offset = 0;
+            $begin = mb_strpos($cookedText, $openQuote, $offset);
+            while (false !== $begin) {
+                switch ($openQuote) {
+                case "\"":
+                case "'":
+                    if ($begin > 0 && " " != $cookedText[$begin - 1]) {
+                        $offset++;
+                        break;
+                    }
+                default:
+                    $closeQuote = $this->quotePairs[$openQuote];
+                    $offset = $begin + mb_strlen($openQuote);
+                    $end = mb_strpos($cookedText, $closeQuote, $offset);
+                    if (false !== $end) {
+                        $offset = $end + mb_strlen($closeQuote);
+                        $begin2OpenQuoteAndEndMap[$begin] = array($openQuote, $end);
+                    }
+                }
+                $begin = mb_strpos($cookedText, $openQuote, $offset);
+            }
+        }
+
+        ksort($begin2OpenQuoteAndEndMap);
+        $previousEnds = array();
+        $begin2OpenQuoteMap = array();
+        foreach ($begin2OpenQuoteAndEndMap as $begin => $openQuoteAndEnd) {
+            $openQuote = $openQuoteAndEnd[0];
+            $end = $openQuoteAndEnd[1];
+            $isOverlapped = false;
+            foreach ($previousEnds as $previousEnd) {
+                if ($end < $previousEnd || $begin < $previousEnd) {
+                    $isOverlapped = true;
+                    break;
+                }
+            }
+            
+            if (!$isOverlapped) {
+                $previousEnds[] = $end;
+                $begin2OpenQuoteMap[$begin] = $openQuote;
+            }
+        }
+
+        $offset = key($begin2OpenQuoteMap);
+        $count = 0;
+        foreach ($begin2OpenQuoteMap as $openQuote) {
+            $openQuoteBegin = mb_strpos($cookedText, $openQuote, $offset);
+            $openQuoteEnd = $openQuoteBegin + mb_strlen($openQuote);
+            $closeQuote = $this->quotePairs[$openQuote];
+            $closeQuoteBegin = mb_strpos($cookedText, $closeQuote, $openQuoteEnd);
+            $closeQuoteEnd = $closeQuoteBegin + mb_strlen($closeQuote);
+            $key = "<q". $count++ .">";
+            $this->_replacements[$key]
+                = mb_substr(
+                    $cookedText,
+                    $openQuoteBegin,
+                    $closeQuoteEnd - $openQuoteBegin
+                );
+            $cookedText
+                = mb_substr($cookedText, 0, $openQuoteBegin)
+                    .$key
+                    .mb_substr($cookedText, $closeQuoteEnd);
+            $offset = $openQuoteBegin + strlen($key);
+        }
+
+        for ($i = 0; $i < count($this->titles); $i++) {
+            $cookedText = str_replace($this->titles[$i], "<t$i>", $cookedText);
+            $this->_replacements["<t$i>"] = $this->titles[$i];
+        }
+
+        for ($i = 0; $i < count($this->ellipsis); $i++) {
+            $cookedText = str_replace($this->ellipsis[$i], "<e$i>", $cookedText);
+            $this->_replacements["<e$i>"] = $this->ellipsis[$i];
+        }
+
+        return $cookedText;
+    }
+
+    /**
+     * Post-process
+     *
+     * @param string $cookedText Cooked text
+     *
+     * @return string
+     */
+    public function postprocess($cookedText)
+    {
+        foreach ($this->_replacements as $key => $value) {
+            $pos = strpos($cookedText, $key);
+            if (false !== $pos) {
+                $cookedText
+                    = substr_replace($cookedText, $value, $pos, strlen($key));
+            }
+
+        }
+
+        return $cookedText;
+    }
+
+    /**
+     * Get sentences
+     *
+     * @param string $rawHtml Raw HTML
+     *
+     * @return array
+     */
+    public function getSentences($rawHtml)
+    {
+        $sentences = array();
+
+        $rawHtmlWithoutCrLf = $this->preprocess($rawHtml);
+        
+        $begin = 0;
+        $offset = 0;
+        $matches = array();
+        $isMatched = 1;
+
+        while ($isMatched) {
+            $isMatched
+                = preg_match(
+                    $this->fullStop,
+                    $rawHtmlWithoutCrLf,
+                    $matches,
+                    PREG_OFFSET_CAPTURE,
+                    $offset
+                );
+            if ($isMatched) {
+                $matchedFullStop = $matches[0][0];
+                $matchedPos = $matches[0][1];
+                $next = $matchedPos + strlen($matchedFullStop);
+
+                $isValid = false;
+                if ("." != $matchedFullStop) {
+                    $isValid = true;
+                } else if ($matchedPos == strlen($rawHtmlWithoutCrLf)) {
+                    $isValid = true;
+                } else if ($matchedPos + 2 < strlen($rawHtmlWithoutCrLf)
+                    && " " == $rawHtmlWithoutCrLf[$matchedPos + 1]
+                ) {
+                    $isValid = true;
+                }
+
+                if ($isValid) {
+                    $extractedSentence
+                        =substr(
+                            $rawHtmlWithoutCrLf,
+                            $begin,
+                            $next - $begin
+                        );
+
+                    if($this->_preserveSpaces){
+                        //Preserve white spaces at the beginning of the sentence
+                        $extractedSentence=rtrim($extractedSentence);
+                    } else {
+                        $extractedSentence=trim($extractedSentence);
+                    }
+                    $sentences[]=$extractedSentence;
+
+                    $begin = $next;
+                }
+                $offset = $next;
+            }
+        }
+        
+        if ($begin < strlen($rawHtmlWithoutCrLf)) {
+            if($this->_preserveSpaces){
+                $sentences[] = rtrim(substr($rawHtmlWithoutCrLf, $begin));
+            } else {
+                $sentences[] = trim(substr($rawHtmlWithoutCrLf, $begin));
+            }
+        }
+
+        foreach ($sentences as &$sentence) {
+            $sentence = $this->postprocess($sentence);
+        }
+        unset($sentence);
+
+        return $sentences;
+    }
+}
+```
+</details>
+
 
