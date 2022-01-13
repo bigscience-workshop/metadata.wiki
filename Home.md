@@ -733,6 +733,7 @@ HTML_FOOTER;
 </details>
 
 <details><summary>English HTML sentence segmenter</summary>
+
 ```php
 class EnglishSentenceSegmenter extends AbstractSentenceSegmenter
 {
