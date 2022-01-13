@@ -679,3 +679,57 @@ class HtmlContentExtractorTest extends \PHPUnit_Framework_TestCase
 }
 ```
 </details>
+
+<details><summary>PartialHtmlWrapper</summary>
+
+```php
+class PartialHtmlWrapper
+{
+    const HEADER = <<<HTML_HEADER
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN" "http://www.w3.org/TR/REC-html40/loose.dtd">
+<html><head><meta content="text/html; charset=UTF-8" http-equiv="Content-Type"></head><body>
+HTML_HEADER;
+
+    const HEADER_C14N = <<<HTML_HEADER_C14N
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN" "http://www.w3.org/TR/REC-html40/loose.dtd">
+<html><head><meta content="text/html; charset=UTF-8" http-equiv="Content-Type">'</meta></head><body>
+HTML_HEADER_C14N;
+
+    const FOOTER = <<<HTML_FOOTER
+</body></html>
+
+HTML_FOOTER;
+
+    /**
+     * Wrap the partial HTML
+     *
+     * @param string $partialHtml Partial HTML
+     *
+     * @return string
+     */
+    public static function wrap($partialHtml)
+    {
+        return self::HEADER . $partialHtml . self::FOOTER;
+    }
+
+    /**
+     * Unwrap wrapped partial HTML
+     *
+     * @param string $wrappedPartialHtml Wrapped partial HTML
+     *
+     * @return string
+     */
+    public static function unwrap($wrappedPartialHtml)
+    {
+        return
+            str_replace(
+                [self::HEADER_C14N, self::HEADER, self::FOOTER],
+                '',
+                $wrappedPartialHtml
+            );
+    }
+}
+```
+</details>
+
+
