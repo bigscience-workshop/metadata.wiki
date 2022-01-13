@@ -383,3 +383,299 @@ class HtmlContentExtractor
 }
 ```
 </details>
+
+<details><summary>HtmlContentExtractorTest</summary>
+
+```php
+class HtmlContentExtractorTest extends \PHPUnit_Framework_TestCase
+{
+    protected $dataFolderPath;
+    protected $oInnPage;
+    protected $solarePage;
+
+    /** @var \DOMDocument $phpDom */
+    protected $phpDom;
+
+    /** @var \DOMDocument $html5Dom */
+    protected $html5Dom;
+
+    /** @var HtmlContentExtractor $extractor */
+    protected $extractor;
+
+    public function setUp()
+    {
+        parent::setUp();
+        $this->dataFolderPath
+            = __DIR__ . DIRECTORY_SEPARATOR .'_data'. DIRECTORY_SEPARATOR;
+        $this->oInnPage = $this->dataFolderPath .'www.o-inn.co.jp_index.html';
+        $this->solarePage = $this->dataFolderPath .'www.solarehotels.com.html';
+    }
+
+    public function testGetTextArrayWithLineNumber()
+    {
+        $this->extractor = new HtmlContentExtractor(
+            PhpDom::make($this->solarePage)
+        );
+        $textWithLineNoList = $this->extractor->getTextArrayWithLineNumber();
+        $firstPair = array_values($textWithLineNoList)[0];
+        $this->assertEquals([108, 'For Smileage member'], $firstPair);
+
+        $this->markTestSkipped('Masterminds\HTML5 has no support of it.');
+        $this->extractor = new HtmlContentExtractor(
+            Html5Dom::make($this->solarePage)
+        );
+        $textWithLineNoList = $this->extractor->getTextArrayWithLineNumber();
+        $firstPair = array_values($textWithLineNoList)[0];
+        $this->assertEquals([108, 'For Smileage member'], $firstPair);
+    }
+
+    /**
+     * Test get node path and text map
+     *
+     * @return void
+     *
+     * @ticket #108
+     * @ticket #109
+     * @ticket #136
+     */
+    public function testGetNodePathAndTextMap()
+    {
+        $expectedMetaKeywordsNodePath = "/html/head/meta[5]";
+        $expectedMetaKeywordsText
+            = "Best Price Guarantee,Bottom Price,Lowest Price,Hotel,Stay,"
+                ."Reservation,Booking,SOLARE HOTELS & RESORTS";
+        $doms = [
+            PhpDom::make($this->solarePage), Html5Dom::make($this->solarePage)
+        ];
+        foreach ($doms as $dom) {
+            $this->extractor = new HtmlContentExtractor($dom);
+            $nodePathAndTextMap = $this->extractor->getNodePathAndTextMap();
+            $this->assertArrayHasKey(
+                $expectedMetaKeywordsNodePath,
+                $nodePathAndTextMap
+            );
+            $this->assertEquals(
+                $expectedMetaKeywordsText,
+                $nodePathAndTextMap[$expectedMetaKeywordsNodePath]
+            );
+        }
+
+        $expectedMetaKeywordsNodePath = "/html/head/meta[3]";
+        $expectedMetaKeywordsText
+            = "お茶の水イン,御茶ノ水,お茶の水,後楽園,"
+                ."ビジネスホテル,文京区,東京ドーム,出張,宿泊予約";
+        $expectedInterpolatedCaseNodePath
+            = "/html/body/div[4]/div/div[2]/div[6]/p|<p>|</p>";
+        $expectedInterpolatedCaseText
+            = '掲載されている'
+                .'<a href="http://www.tripadvisor.jp/'
+                    .'Hotel_Review-g1066442-d1082434-Reviews-Ochanomizu_Inn'
+                    .'-Bunkyo_Tokyo_Tokyo_Prefecture_Kanto.html"'
+                .' target="_blank">'
+                . PHP_EOL //< Masterminds\HTML5 seems not using source's EOL.
+                .'            ホテルお茶の水イン'
+                .'</a>'
+                .'のクチコミはTripAdvisorより提供を受けています'
+            ;
+        $doms = [
+            PhpDom::make($this->oInnPage), Html5Dom::make($this->oInnPage)
+        ];
+        foreach ($doms as $dom) {
+            $this->extractor = new HtmlContentExtractor($dom);
+            $nodePathAndTextMap = $this->extractor->getNodePathAndTextMap();
+            $this->assertArrayHasKey(
+                $expectedMetaKeywordsNodePath,
+                $nodePathAndTextMap
+            );
+            $this->assertEquals(
+                $expectedMetaKeywordsText,
+                $nodePathAndTextMap[$expectedMetaKeywordsNodePath]
+            );
+            $this->assertArrayHasKey(
+                $expectedInterpolatedCaseNodePath,
+                $nodePathAndTextMap
+            );
+            $this->assertEquals(
+                $expectedInterpolatedCaseText,
+                $nodePathAndTextMap[$expectedInterpolatedCaseNodePath]
+            );
+        }
+    }
+
+    /**
+     * Test get text array
+     *
+     * @return void
+     *
+     * @ticket #108
+     * @ticket #109
+     * @ticket #136
+     */
+    public function testGetTextArray()
+    {
+        $expectedCommonCase
+            = '　　* 1...Only applicable to rates compared on the same date'
+            .' as the date of reservation made via the SORALRE HOTELS &amp;'
+            .' RESORTS official website.<br>'."\n"
+            .'　　* 2...Limited to claims submitted via email within 24 hours'
+            .' of booking.';
+        $doms = [
+            PhpDom::make($this->solarePage), Html5Dom::make($this->solarePage)
+        ];
+        foreach ($doms as $dom) {
+            $this->extractor = new HtmlContentExtractor($dom);
+            $textArray = $this->extractor->getTextArray();
+            $this->assertContains($expectedCommonCase, $textArray);
+        }
+
+        $expectedCommonCase
+            = '<strong>お茶の水イン</strong><br>〒113-0034<br>'
+                .'東京都文京区湯島1-3-7<br>TEL：03-3813-8211<br>'
+                .'FAX：03-3813-9730<br>'
+                .'<a href="/transportation/">お茶の水インまでの地図</a>'
+            ;
+        $expectedInterpolatedCase
+            = '掲載されている'
+                .'<a href="http://www.tripadvisor.jp/'
+                .'Hotel_Review-g1066442-d1082434-Reviews-Ochanomizu_Inn'
+                .'-Bunkyo_Tokyo_Tokyo_Prefecture_Kanto.html"'
+                .' target="_blank">'
+                ."\n            ホテルお茶の水イン"
+                .'</a>'
+                .'のクチコミはTripAdvisorより提供を受けています'
+            ;
+        $doms = [
+            PhpDom::make($this->oInnPage), Html5Dom::make($this->oInnPage)
+        ];
+        foreach ($doms as $dom) {
+            $this->extractor = new HtmlContentExtractor($dom);
+            $textArray = $this->extractor->getTextArray();
+            $this->assertContains($expectedCommonCase, $textArray);
+            $this->assertContains($expectedInterpolatedCase, $textArray);
+        }
+    }
+
+    /**
+     * @ticket #109
+     */
+    /**
+     * Test get text array on ill formed html
+     *
+     * @return void
+     */
+    public function testGetTextArrayOnIllFormedHtml()
+    {
+        $unpreparedHtml = file_get_contents($this->oInnPage);
+        $illformedCase
+            = '掲載されている'
+            .'<a href="http://www.tripadvisor.jp/'
+            .'Hotel_Review-g1066442-d1082434-Reviews-Ochanomizu_Inn-'
+            .'Bunkyo_Tokyo_Tokyo_Prefecture_Kanto.html" target="_blank">'
+            ."\n            ホテルお茶の水イン</a>"
+            .'のクチコミはTripAdvisorより提供を受けています'
+            .'</a>'
+        ;
+        $this->assertNotEquals(false, strpos($unpreparedHtml, $illformedCase));
+
+        $expectedCase
+            = '掲載されている'
+                . '<a href="http://www.tripadvisor.jp/'
+                . 'Hotel_Review-g1066442-d1082434-Reviews-Ochanomizu_Inn-'
+                . 'Bunkyo_Tokyo_Tokyo_Prefecture_Kanto.html" target="_blank">'
+                . "\n            ホテルお茶の水イン</a>"
+                . 'のクチコミはTripAdvisorより提供を受けています';
+        $doms = [
+            PhpDom::make($this->oInnPage), Html5Dom::make($this->oInnPage)
+        ];
+        foreach ($doms as $dom) {
+            $this->extractor = new HtmlContentExtractor($dom);
+            $textArray = $this->extractor->getTextArray();
+            $this->assertContains($expectedCase, $textArray);
+        }
+    }
+
+    /**
+     * Testing for placeholder attribute extraction from input tag
+     *
+     * @return void
+     */
+    public function testGetNodePathAndTextMapOnPlaceholderAttributeOfInputTag()
+    {
+        $expectedPath = '/html/body/input/@placeholder';
+        $expectedText = 'お名前';
+        $file = $this->dataFolderPath .'inputPlaceholderTest.html';
+        $doms = [PhpDom::make($file), Html5Dom::make($file)];
+        foreach ($doms as $dom) {
+            $extractor = new HtmlContentExtractor($dom);
+            $nodePathAndTextMap = $extractor->getNodePathAndTextMap();
+            $this->assertArrayHasKey($expectedPath, $nodePathAndTextMap);
+            $this->assertEquals($expectedText, $nodePathAndTextMap[$expectedPath]);
+        }
+    }
+
+    /**
+     * Testing for alt attribute extraction from image tag
+     *
+     * @return void
+     *
+     * @ticket LOC-2162
+     */
+    public function testGetNodePathAndTextMapOnAltAttributeOfImageTag()
+    {
+        $expectedPath = '/html/body/img/@alt';
+        $expectedText = '画像です';
+        $file = $this->dataFolderPath .'imageAltTest.html';
+        $doms = [PhpDom::make($file), Html5Dom::make($file)];
+        foreach ($doms as $dom) {
+            $extractor = new HtmlContentExtractor($dom);
+            $nodePathAndTextMap = $extractor->getNodePathAndTextMap();
+            $this->assertArrayHasKey($expectedPath, $nodePathAndTextMap);
+            $this->assertEquals($expectedText, $nodePathAndTextMap[$expectedPath]);
+        }
+    }
+
+    /**
+     * Test BOM removal
+     *
+     * @ticket ZEN-2579
+     *
+     * @return void
+     */
+    public function testGetNodePathAndTextMapOnBOM()
+    {
+        $unexpectedPath = '/html/body/div[1]/text()[3]';
+        $file = $this->dataFolderPath
+            .'www.yokohamabay-sheraton.co.jp__other_facilities.html';
+        $doms = [PhpDom::make($file), Html5Dom::make($file)];
+        foreach ($doms as $dom) {
+            $extractor = new HtmlContentExtractor($dom);
+            $nodePathAndTextMap = $extractor->getNodePathAndTextMap();
+            $this->assertArrayNotHasKey($unexpectedPath, $nodePathAndTextMap);
+        }
+    }
+
+//    /**
+//     * Test sorting the node-path-to-text map by the line numbers of the HTML
+//     *
+//     * @return void
+//     */
+//    public function testSortNodePathAndTextMapByLineNum()
+//    {
+//        $file = $this->dataFolderPath .'replaceNodeXpath.html';
+//        $doms = [PhpDom::make($file), Html5Dom::make($file)];
+//        foreach ($doms as $dom) {
+//            $extractor = new HtmlContentExtractor($dom);
+//            $nodePathAndTextMap = $extractor->getNodePathAndTextMap();
+//            $this->assertEquals(
+//                'HTML Test', array_values($nodePathAndTextMap)[0]
+//            );
+//            $this->assertEquals(
+//                '選べるリージョンとゾーン',
+//                array_values($nodePathAndTextMap)[4]
+//            );
+//        }
+//    }
+
+}
+```
+</details>
