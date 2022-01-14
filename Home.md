@@ -3,16 +3,16 @@ Welcome to the metadata wiki!
 # Code snippets for concurrent download of WARC
 
 ```python
-"""Usages of three implementations.
+"""Usages of the three implementations.
 
-ThreadExecutor:
-    cc_html_infos, get_errs = get_htmls(cc_info_dicts, 120)
+ThreadPoolExecutor:
+    cc_html_infos, errs = get_htmls(cc_info_dicts, 120)
 
 Parallel:
-    cc_html_infos, get_errs = get_htmls_in_parallel(cc_info_dicts, 120)
+    cc_html_infos, errs = get_htmls_in_parallel(cc_info_dicts, 120)
 
 Async I/O:
-    cc_html_infos, get_errs = asyncio.get_event_loop().run_until_complete(get_htmls_in_uvloop(cc_info_dicts, 120))
+    cc_html_infos, errs = asyncio.get_event_loop().run_until_complete(get_htmls_in_uvloop(cc_info_dicts, 120))
 """
 
 
