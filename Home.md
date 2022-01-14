@@ -1,6 +1,187 @@
 Welcome to the metadata wiki!
 
-Some old PHP code for HTML text extraction
+# Code snippets for concurrent download of WARC
+
+```python
+"""Usages of three implementations.
+
+ThreadExecutor:
+    cc_html_infos, get_errs = get_htmls(cc_info_dicts, 120)
+
+Parallel:
+    cc_html_infos, get_errs = get_htmls_in_parallel(cc_info_dicts, 120)
+
+Async I/O:
+    cc_html_infos, get_errs = asyncio.get_event_loop().run_until_complete(get_htmls_in_uvloop(cc_info_dicts, 120))
+"""
+
+
+import concurrent.futures
+import gzip
+import io
+import json
+
+from aiohttp_retry import FibonacciRetry, RetryClient
+import asyncio
+from charset_normalizer import from_bytes
+from joblib import Parallel, delayed
+import pandas as pd
+import requests
+from requests.adapters import HTTPAdapter
+from requests.packages.urllib3.util.retry import Retry
+import threading
+from tqdm.auto import tqdm
+
+
+_RETRY_STATUSES = (500, 502, 503, 504)
+_RETRY_MAX = 4
+
+
+async def get_html_in_aio(cc_info, aio_session):
+    url = f"https://commoncrawl.s3.amazonaws.com/{cc_info['warc_filename']}"
+    begin, length = int(cc_info["warc_record_offset"]), int(cc_info["warc_record_length"])
+    end = begin + length - 1
+    charset = cc_info["content_charset"]
+    if pd.isna(charset):
+        charset = "utf-8"
+
+    try:
+        async with aio_session.get(url, headers={"Range": f"bytes={begin}-{end}"}) as r:
+            if r.status != requests.codes.PARTIAL_CONTENT:
+                raise ValueError(f"{r.status}: {r.reason}")
+            content = await r.read()
+            with io.BytesIO(content) as gzf:
+                with gzip.GzipFile(fileobj=gzf) as f:
+                    b = f.read()
+                    try:
+                        if charset in ("UTF-16", "UTF-16LE", "UTF-16BE"):
+                            d = str(from_bytes(b).best()).strip()
+                        else:
+                            d = b.decode(charset, "backslashreplace").strip()
+                    except LookupError as le:
+                        print(f"{repr(le)}: {cc_info['url']}; switching to charset-normalizer")
+                        d = str(from_bytes(b).best()).strip()
+                    if d:
+                        data_parts = d.split("\r\n\r\n", 2)
+                        return data_parts[2].strip() if len(data_parts) == 3 else None
+                    return None
+    except Exception as err:
+        raise RuntimeError(f"{repr(err)}: {cc_info['url']}") from err
+
+
+async def get_htmls_in_uvloop(cc_infos, chunk_size=256):
+    cc_info_htmls, errs = [], []
+    add_cc_info_html, add_err = cc_info_htmls.append, errs.append
+
+    retry_options = FibonacciRetry(attempts=_RETRY_MAX, statuses=_RETRY_STATUSES)
+    async with RetryClient(raise_for_status=False, retry_options=retry_options) as rc:
+        for cc_infos_chnk in tqdm(tuple(get_chunk_iter(cc_infos, chunk_size))):
+            ftrs = await asyncio.gather(*(get_html_in_aio(cc_info, rc) for cc_info in cc_infos_chnk))
+            for html, cc_info in zip(ftrs, cc_infos_chnk):
+                try:
+                    if html:
+                        cc_info["html"] = html
+                        add_cc_info_html(cc_info)
+                    else:
+                        raise ValueError(f"Empty HTML: {cc_info['url']}")
+                except Exception as err:
+                    cc_info["err"] = {"src": "get_htmls", "val": repr(err)}
+                    add_err(cc_info)
+                    print(repr(err))
+        return cc_info_htmls, errs
+
+
+_THREAD_LOCAL = threading.local()
+
+def _get_session():
+    if not hasattr(_THREAD_LOCAL, "session"):
+        rs = requests.Session()
+        http_adptr = HTTPAdapter(max_retries=Retry(
+            total=_RETRY_MAX, backoff_factor=1, status_forcelist=_RETRY_STATUSES
+        ))
+        rs.mount("https://", http_adptr)
+        _THREAD_LOCAL.session = rs
+    return _THREAD_LOCAL.session
+
+
+def get_html(cc_info):
+    url = f"https://commoncrawl.s3.amazonaws.com/{cc_info['warc_filename']}"
+    begin, length = int(cc_info["warc_record_offset"]), int(cc_info["warc_record_length"])
+    end = begin + length - 1
+    charset = cc_info["content_charset"]
+    if pd.isna(charset):
+        charset = "utf-8"
+
+    s = _get_session()
+    try:
+        with s.get(url, headers={"Range": f"bytes={begin}-{end}"}) as r:
+            if r.status_code != requests.codes.PARTIAL_CONTENT:
+                raise ValueError(f"{r.status_code}: {r.reason}")
+            with io.BytesIO(r.content) as gzf:
+                with gzip.GzipFile(fileobj=gzf) as f:
+                    b = f.read()
+                    try:
+                        if charset in ("UTF-16", "UTF-16LE", "UTF-16BE"):
+                            d = str(from_bytes(b).best()).strip()
+                        else:
+                            d = b.decode(charset, "backslashreplace").strip()
+                    except LookupError as le:
+                        print(f"{repr(le)}: {cc_info['url']}; switching to charset-normalizer")
+                        d = str(from_bytes(b).best()).strip()
+                    if d:
+                        data_parts = d.split("\r\n\r\n", 2)
+                        return data_parts[2].strip() if len(data_parts) == 3 else None
+                    return None
+    except Exception as err:
+        raise RuntimeError(f"{repr(err)}: {cc_info['url']}") from err
+
+
+def get_htmls_in_parallel(cc_infos, chunk_size=256):
+    cc_info_htmls, errs = [], []
+    add_cc_info_html, add_err = cc_info_htmls.append, errs.append
+    with Parallel(n_jobs=chunk_size, prefer="threads") as parallel:
+        for cc_infos_chnk in tqdm(tuple(get_chunk_iter(cc_infos, chunk_size))):
+            ftrs = parallel(delayed(get_html)(cc_info) for cc_info in cc_infos_chnk)
+            for html, cc_info in zip(ftrs, cc_infos_chnk):
+                try:
+                    if html:
+                        cc_info["html"] = html
+                        add_cc_info_html(cc_info)
+                    else:
+                        raise ValueError(f"Empty HTML: {cc_info['url']}")
+                except Exception as err:
+                    cc_info["err"] = {"src": "get_htmls", "val": repr(err)}
+                    add_err(cc_info)
+                    print(repr(err))
+        return cc_info_htmls, errs
+
+
+def get_htmls(cc_infos, chunk_size=256):
+    cc_info_htmls, errs = [], []
+    add_cc_info_html, add_err = cc_info_htmls.append, errs.append
+    for cc_infos_chnk in tqdm(tuple(get_chunk_iter(cc_infos, chunk_size))):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=chunk_size) as exctr:
+            html_ftr_to_cc_info = {
+                exctr.submit(get_html, cc_info): cc_info for cc_info in cc_infos_chnk
+            }
+            for ftr in concurrent.futures.as_completed(html_ftr_to_cc_info):
+                cc_info = html_ftr_to_cc_info[ftr]
+                try:
+                    html = ftr.result()
+                    if html:
+                        cc_info["html"] = html
+                        add_cc_info_html(cc_info)
+                    else:
+                        raise ValueError(f"Empty HTML: {cc_info['url']}")
+                except Exception as err:
+                    cc_info["err"] = {"src": "get_htmls", "val": repr(err)}
+                    add_err(cc_info)
+                    print(repr(err))
+    return cc_info_htmls, errs
+```
+
+
+# Some old PHP code for HTML text extraction
 
 <details><summary>HtmlContentExtractor</summary>
 
