@@ -14,11 +14,10 @@ Parallel:
 Async I/O:
     cc_html_infos, errs = asyncio.get_event_loop().run_until_complete(get_htmls_in_uvloop(cc_info_dicts, 120))
 """
-
-
 import concurrent.futures
 import gzip
 import io
+from itertools import islice
 import json
 
 from aiohttp_retry import FibonacciRetry, RetryClient
@@ -31,6 +30,11 @@ from requests.adapters import HTTPAdapter
 from requests.packages.urllib3.util.retry import Retry
 import threading
 from tqdm.auto import tqdm
+
+
+def get_chunk_iter(iterable, size):
+    it = iter(iterable)
+    return iter(lambda: tuple(islice(it, size)), ())
 
 
 _RETRY_STATUSES = (500, 502, 503, 504)
@@ -92,6 +96,7 @@ async def get_htmls_in_uvloop(cc_infos, chunk_size=256):
 
 
 _THREAD_LOCAL = threading.local()
+
 
 def _get_session():
     if not hasattr(_THREAD_LOCAL, "session"):
